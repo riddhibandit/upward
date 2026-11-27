@@ -6,6 +6,10 @@ Upward Goal Planner is a free investment goal calculator. Enter your target amou
 
 It is a single static page with no build step. Open `index.html` in a browser, or host the repository with GitHub Pages (Settings, Pages, deploy from the main branch).
 
+## Accounts and saved plans
+
+Sign up and sign in are built into the page, and signed-in users can save and reload plans. There is no server: accounts and plans are stored in the browser's local storage on the device where they were created, and passwords are hashed there with PBKDF2 and never sent anywhere. They do not sync between devices. For real accounts across devices, connect a backend such as Firebase or Supabase.
+
 ## How the numbers work
 
 - Each holding grows at its own expected annual return, compounded monthly.

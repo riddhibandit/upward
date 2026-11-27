@@ -148,6 +148,25 @@ th:first-child, td:first-child { text-align: left; }
 h1, h2, h3 { font-weight: 400; }
 a { color: var(--fg); text-underline-offset: 3px; }
 a:hover { color: var(--yellow); }
+.tools { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.acct { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.acct .btn { padding: 7px 12px; }
+.hi { font-size: 0.92rem; overflow-wrap: anywhere; }
+.ctl.save { margin-top: 6px; }
+.prow { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.prow:last-child { border-bottom: 0; }
+.pact { display: flex; gap: 8px; align-items: center; }
+dialog { background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 22px; width: min(92vw, 400px); font-family: var(--font-body); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.65); }
+dialog h2 { margin-bottom: 6px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+.tabs button { flex: 1; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; cursor: pointer; font: inherit; }
+.tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); }
+#authForm label.mini { margin-top: 12px; }
+#authForm .row { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.err { margin-top: 12px; padding: 7px 10px; background: var(--warn-bg); border-radius: 8px; font-size: 0.88rem; }
+.err:empty { display: none; }
+#authForm .sub { margin-top: 14px; }
 .lab.y { color: var(--yellow); }
 input::placeholder { color: rgba(255, 255, 255, 0.5); }
 select option { background: var(--bg); color: var(--fg); }
@@ -180,6 +199,8 @@ select option { background: var(--bg); color: var(--fg); }
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 16 L9 9 L13 13 L19 5" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 5 H19 V10" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Upward
     </span>
+    <div class="tools">
+    <div class="acct" id="acct"></div>
     <label class="cursel" for="currency">Currency
       <select id="currency">
         <option value="INR">₹ Rupee</option>
@@ -188,6 +209,7 @@ select option { background: var(--bg); color: var(--fg); }
         <option value="GBP">£ Pound</option>
       </select>
     </label>
+    </div>
   </header>
 
   <div class="banner" id="ex">
@@ -261,8 +283,17 @@ select option { background: var(--bg); color: var(--fg); }
           <input id="newRate" type="number" min="-20" max="40" step="0.1" inputmode="decimal">
         </div>
       </div>
+      <div class="ctl save">
+        <button class="btn" id="savePlan" type="button">Save this plan</button>
+        <p class="sub" id="saveMsg" role="status"></p>
+      </div>
     </section>
   </div>
+
+  <section class="card" id="plans" hidden aria-labelledby="mh">
+    <h2 id="mh">Your saved plans</h2>
+    <div id="planList"></div>
+  </section>
 
   <section aria-labelledby="oh">
     <h2 id="oh">Ways to close the gap</h2>
@@ -290,6 +321,30 @@ select option { background: var(--bg); color: var(--fg); }
 
   <p class="foot">Projections compound monthly at the returns you enter, with savings added at the end of each month. Real returns vary from year to year and are never guaranteed. This is a planning aid, not financial advice. <a href="https://github.com/riddhibandit/upward" target="_blank" rel="noopener">View the source on GitHub</a>.</p>
 </div>
+
+<dialog id="authDlg" aria-labelledby="authTitle">
+  <form id="authForm" novalidate>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tabIn" aria-selected="true">Sign in</button>
+      <button type="button" role="tab" id="tabUp" aria-selected="false">Sign up</button>
+    </div>
+    <h2 id="authTitle">Welcome back</h2>
+    <div id="aNameWrap" hidden>
+      <label class="mini" for="aName">Name</label>
+      <input id="aName" type="text" autocomplete="name">
+    </div>
+    <label class="mini" for="aEmail">Email</label>
+    <input id="aEmail" type="email" autocomplete="email" inputmode="email">
+    <label class="mini" for="aPass">Password</label>
+    <input id="aPass" type="password" autocomplete="current-password">
+    <p class="err" id="aErr" role="alert"></p>
+    <div class="row">
+      <button class="btn" type="submit" id="aSubmit">Sign in</button>
+      <button class="btn ghost" type="button" id="aCancel">Cancel</button>
+    </div>
+    <p class="sub">Accounts live only in this browser. Your password is scrambled on your device and never sent anywhere, so use Sign up again on another device.</p>
+  </form>
+</dialog>
 
 <script>
 (function () {
@@ -709,8 +764,157 @@ select option { background: var(--bg); color: var(--fg); }
     }).observe($('chart'));
   }
 
+  /* ---------- accounts (this device only) ---------- */
+  var USERS_KEY = 'upward.users', SESSION_KEY = 'upward.session';
+  var me = null, authMode = 'in';
+  var canCrypto = !!(window.crypto && window.crypto.subtle && window.TextEncoder);
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  function lsDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  function loadUsers() { try { return JSON.parse(lsGet(USERS_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function saveUsers(u) { return lsSet(USERS_KEY, JSON.stringify(u)); }
+  function currentUser() { return me ? loadUsers()[me] : null; }
+  function b64(buf) { var a = new Uint8Array(buf), s = ''; for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
+  function unb64(s) { var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+  function sameStr(a, b) { if (a.length !== b.length) return false; var r = 0; for (var i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
+  function hashPw(pw, salt) {
+    var enc = new TextEncoder();
+    return crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']).then(function (k) {
+      return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: salt, iterations: 150000, hash: 'SHA-256' }, k, 256);
+    }).then(b64);
+  }
+
+  function renderAcct() {
+    var u = currentUser();
+    $('acct').innerHTML = u
+      ? '<span class="hi">Hi, ' + esc(u.name) + '</span><button class="btn ghost" type="button" id="signOut">Sign out</button>'
+      : '<button class="btn ghost" type="button" data-auth="in">Sign in</button><button class="btn" type="button" data-auth="up">Sign up</button>';
+  }
+  function renderPlans() {
+    var u = currentUser();
+    $('plans').hidden = !u;
+    if (!u) return;
+    var list = u.plans || [];
+    $('planList').innerHTML = list.length ? list.map(function (p) {
+      return '<div class="prow"><div><p>' + esc(p.label) + '</p><p class="sub">Saved ' + esc(p.date) + '</p></div>' +
+        '<div class="pact"><button class="btn ghost" type="button" data-load="' + esc(p.id) + '">Load</button>' +
+        '<button class="icon" type="button" data-delplan="' + esc(p.id) + '" aria-label="Delete ' + esc(p.label) + '">×</button></div></div>';
+    }).join('') : '<p class="sub">Nothing saved yet. Use Save this plan under Your plan.</p>';
+  }
+
+  var dlg = $('authDlg');
+  function setMode(m) {
+    authMode = m;
+    var up = m === 'up';
+    $('tabIn').setAttribute('aria-selected', String(!up));
+    $('tabUp').setAttribute('aria-selected', String(up));
+    $('authTitle').textContent = up ? 'Create your account' : 'Welcome back';
+    $('aNameWrap').hidden = !up;
+    $('aPass').setAttribute('autocomplete', up ? 'new-password' : 'current-password');
+    $('aSubmit').textContent = up ? 'Sign up' : 'Sign in';
+    $('aErr').textContent = '';
+  }
+  function openAuth(m) {
+    setMode(m); $('aPass').value = '';
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    setTimeout(function () { (m === 'up' ? $('aName') : $('aEmail')).focus(); }, 30);
+  }
+  function closeAuth() { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
+  function finishAuth(email) {
+    me = email; lsSet(SESSION_KEY, email);
+    $('aPass').value = ''; closeAuth(); renderAcct(); renderPlans(); $('saveMsg').textContent = '';
+  }
+
+  $('tabIn').addEventListener('click', function () { setMode('in'); });
+  $('tabUp').addEventListener('click', function () { setMode('up'); });
+  $('aCancel').addEventListener('click', closeAuth);
+  $('authForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var email = $('aEmail').value.trim().toLowerCase(), pw = $('aPass').value, name = $('aName').value.trim();
+    var err = function (t) { $('aErr').textContent = t; };
+    if (!canCrypto) return err('This browser cannot protect passwords here. Use a current browser over https.');
+    if (!lsSet('upward.probe', '1')) return err('This browser is blocking storage, so accounts cannot be saved here.');
+    lsDel('upward.probe');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err('Enter a valid email address.');
+    var users = loadUsers();
+    if (authMode === 'up') {
+      if (!name) return err('Enter your name.');
+      if (pw.length < 8) return err('Use at least 8 characters for your password.');
+      if (users[email]) return err('An account with this email already exists. Sign in instead.');
+      var salt = crypto.getRandomValues(new Uint8Array(16));
+      hashPw(pw, salt).then(function (h) {
+        users[email] = { name: name, salt: b64(salt), hash: h, plans: [] };
+        if (!saveUsers(users)) return err('This browser blocked saving your account.');
+        finishAuth(email);
+      }).catch(function () { err('Something went wrong. Try again.'); });
+    } else {
+      var u = users[email];
+      if (!u) return err('Email or password is incorrect.');
+      hashPw(pw, unb64(u.salt)).then(function (h) {
+        if (!sameStr(h, u.hash)) return err('Email or password is incorrect.');
+        finishAuth(email);
+      }).catch(function () { err('Something went wrong. Try again.'); });
+    }
+  });
+
+  $('acct').addEventListener('click', function (e) {
+    var a = e.target.closest('[data-auth]');
+    if (a) { openAuth(a.getAttribute('data-auth')); return; }
+    if (e.target.closest('#signOut')) {
+      lsDel(SESSION_KEY); me = null; renderAcct(); renderPlans(); $('saveMsg').textContent = '';
+    }
+  });
+
+  $('savePlan').addEventListener('click', function () {
+    var u = currentUser();
+    if (!u) { $('saveMsg').textContent = 'Sign in or sign up to save plans.'; openAuth('in'); return; }
+    var users = loadUsers();
+    var snap = {
+      currency: state.currency, goal: state.goal, years: state.years, inflOn: state.inflOn, infl: state.infl,
+      contrib: state.contrib, stepUp: state.stepUp, lump: state.lump, newRate: state.newRate,
+      holdings: state.holdings.map(function (h) { return { name: h.name, value: h.value, rate: h.rate }; })
+    };
+    var plan = {
+      id: String(Date.now()),
+      date: new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }),
+      label: (state.goal > 0 ? fmt(state.goal) : 'No goal set') + ' in ' + yearsLabel(Math.max(1, state.years || 1)),
+      snap: snap
+    };
+    users[me].plans = [plan].concat(users[me].plans || []).slice(0, 20);
+    if (!saveUsers(users)) { $('saveMsg').textContent = 'This browser blocked saving.'; return; }
+    $('saveMsg').textContent = 'Saved. Find it under Your saved plans.';
+    renderPlans();
+  });
+
+  $('planList').addEventListener('click', function (e) {
+    var u = currentUser(); if (!u) return;
+    var users = loadUsers();
+    var del = e.target.closest('[data-delplan]');
+    if (del) {
+      var did = del.getAttribute('data-delplan');
+      users[me].plans = (users[me].plans || []).filter(function (p) { return p.id !== did; });
+      saveUsers(users); renderPlans(); return;
+    }
+    var ld = e.target.closest('[data-load]');
+    if (!ld) return;
+    var id = ld.getAttribute('data-load');
+    var p = (u.plans || []).filter(function (x) { return x.id === id; })[0];
+    if (!p) return;
+    var sn = p.snap;
+    state.currency = sn.currency; state.goal = sn.goal; state.years = sn.years; state.inflOn = sn.inflOn; state.infl = sn.infl;
+    state.contrib = sn.contrib; state.stepUp = sn.stepUp; state.lump = sn.lump; state.newRate = sn.newRate;
+    state.holdings = sn.holdings.map(function (h) { return { id: state.nextId++, name: h.name, value: h.value, rate: h.rate }; });
+    nfCache = {}; setSyms(); renderHoldings(); syncAll(); hideBanner();
+    rangeDirty = true; animateNext = true; update();
+    $('result').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' });
+  });
+
+  var savedSession = lsGet(SESSION_KEY);
+  if (savedSession && loadUsers()[savedSession]) me = savedSession;
+
   setSyms(); renderHoldings(); syncAll(); update();
-  typeAll(document.body, 'h2');
+  renderAcct(); renderPlans();
+  typeAll(document.querySelector('.wrap'), 'h2');
 })();
 </script>
 
