@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Upward Goal Planner is a free investment goal calculator. Enter your target, timeline and holdings to see how far short you are, then explore savings plans to close the gap.">
-<style>html { color-scheme: dark; background: #050E2A; } body { margin: 0; } [hidden] { display: none !important; } img { max-width: 100%; }</style>
+<style>html { color-scheme: dark; background: #0A2416; } body { margin: 0; } [hidden] { display: none !important; } img { max-width: 100%; }</style>
 <title>Upward Goal Planner</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Special+Elite&family=Courier+Prime:wght@400;700&display=swap">
@@ -12,20 +12,20 @@
 /* Layout: a worksheet on navy. Result band on top, goal and plan side by side, then options, chart and yearly table. Typewriter faces throughout. */
 :root {
   color-scheme: dark;
-  --bg: #050E2A;
-  --surface: #0A1A45;
+  --bg: #0A2416;
+  --surface: #0F3320;
   --fg: #FFFFFF;
   --muted: rgba(255, 255, 255, 0.85);
   --line: rgba(255, 255, 255, 0.24);
   --track: rgba(255, 255, 255, 0.18);
-  --accent: #2F6BFF;
+  --accent: #2D7D46;
   --accent-fg: #FFFFFF;
-  --plan: #6FC3FF;
+  --plan: #7EE2A0;
   --yellow: #FFD60A;
   --warn: #FFD60A;
-  --warn-bg: #14307A;
+  --warn-bg: #1B4D31;
   --good: #FFFFFF;
-  --good-bg: #14307A;
+  --good-bg: #1B4D31;
   --font-display: 'Special Elite', 'Courier Prime', 'Courier New', monospace;
   --font-body: 'Courier Prime', 'Courier New', monospace;
 }
@@ -342,13 +342,16 @@ select option { background: var(--bg); color: var(--fg); }
       <button class="btn" type="submit" id="aSubmit">Sign in</button>
       <button class="btn ghost" type="button" id="aCancel">Cancel</button>
     </div>
-    <p class="sub">Accounts live only in this browser. Your password is scrambled on your device and never sent anywhere, so use Sign up again on another device.</p>
+    <p class="sub" id="authNote">Accounts live only in this browser. Your password is scrambled on your device and never sent anywhere, so use Sign up again on another device.</p>
   </form>
 </dialog>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 (function () {
   'use strict';
+  /* Cloud accounts: paste your Supabase Project URL and anon public key here (both are safe to publish). */
+  var CONFIG = { supabaseUrl: '', supabaseKey: '' };
   var $ = function (id) { return document.getElementById(id); };
 
   var CUR = {
@@ -764,16 +767,16 @@ select option { background: var(--bg); color: var(--fg); }
     }).observe($('chart'));
   }
 
-  /* ---------- accounts (this device only) ---------- */
+  /* ---------- accounts ---------- */
   var USERS_KEY = 'upward.users', SESSION_KEY = 'upward.session';
-  var me = null, authMode = 'in';
+  var me = null, plansList = [], authMode = 'in', busy = false;
   var canCrypto = !!(window.crypto && window.crypto.subtle && window.TextEncoder);
+  var DATE_OPTS = { day: 'numeric', month: 'short', year: 'numeric' };
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
   function lsDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
   function loadUsers() { try { return JSON.parse(lsGet(USERS_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function saveUsers(u) { return lsSet(USERS_KEY, JSON.stringify(u)); }
-  function currentUser() { return me ? loadUsers()[me] : null; }
   function b64(buf) { var a = new Uint8Array(buf), s = ''; for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
   function unb64(s) { var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
   function sameStr(a, b) { if (a.length !== b.length) return false; var r = 0; for (var i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
@@ -783,23 +786,127 @@ select option { background: var(--bg); color: var(--fg); }
       return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: salt, iterations: 150000, hash: 'SHA-256' }, k, 256);
     }).then(b64);
   }
+  function fail(msg) { return Promise.reject(new Error(msg)); }
+
+  /* Backend 1: this browser only (used until Supabase is configured) */
+  var localEmail = null;
+  var localBackend = {
+    cloud: false,
+    init: function () {
+      var s = lsGet(SESSION_KEY), u = s ? loadUsers()[s] : null;
+      if (!u) return Promise.resolve(null);
+      localEmail = s; return Promise.resolve({ email: s, name: u.name });
+    },
+    signUp: function (name, email, pw) {
+      if (!canCrypto) return fail('This browser cannot protect passwords here. Use a current browser over https.');
+      if (!lsSet('upward.probe', '1')) return fail('This browser is blocking storage, so accounts cannot be saved here.');
+      lsDel('upward.probe');
+      var users = loadUsers();
+      if (users[email]) return fail('An account with this email already exists. Sign in instead.');
+      var salt = crypto.getRandomValues(new Uint8Array(16));
+      return hashPw(pw, salt).then(function (h) {
+        users[email] = { name: name, salt: b64(salt), hash: h, plans: [] };
+        if (!saveUsers(users)) throw new Error('This browser blocked saving your account.');
+        localEmail = email; lsSet(SESSION_KEY, email);
+        return { email: email, name: name };
+      });
+    },
+    signIn: function (email, pw) {
+      if (!canCrypto) return fail('This browser cannot protect passwords here. Use a current browser over https.');
+      var u = loadUsers()[email];
+      if (!u) return fail('Email or password is incorrect.');
+      return hashPw(pw, unb64(u.salt)).then(function (h) {
+        if (!sameStr(h, u.hash)) throw new Error('Email or password is incorrect.');
+        localEmail = email; lsSet(SESSION_KEY, email);
+        return { email: email, name: u.name };
+      });
+    },
+    signOut: function () { lsDel(SESSION_KEY); localEmail = null; return Promise.resolve(); },
+    list: function () { var u = localEmail ? loadUsers()[localEmail] : null; return Promise.resolve((u && u.plans) || []); },
+    add: function (plan) {
+      var users = loadUsers();
+      if (!localEmail || !users[localEmail]) return fail('Sign in first.');
+      var p = { id: String(Date.now()), date: new Date().toLocaleDateString(undefined, DATE_OPTS), label: plan.label, snap: plan.snap };
+      users[localEmail].plans = [p].concat(users[localEmail].plans || []).slice(0, 20);
+      if (!saveUsers(users)) return fail('This browser blocked saving.');
+      return Promise.resolve();
+    },
+    remove: function (id) {
+      var users = loadUsers();
+      if (!localEmail || !users[localEmail]) return Promise.resolve();
+      users[localEmail].plans = (users[localEmail].plans || []).filter(function (p) { return p.id !== id; });
+      saveUsers(users); return Promise.resolve();
+    }
+  };
+
+  /* Backend 2: Supabase (one account per email, plans sync across devices) */
+  var sb = (CONFIG.supabaseUrl && CONFIG.supabaseKey && window.supabase && window.supabase.createClient)
+    ? window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey) : null;
+  function toUser(u) {
+    if (!u) return null;
+    return { email: u.email, name: (u.user_metadata && u.user_metadata.name) || String(u.email || '').split('@')[0] };
+  }
+  var EXISTS = 'An account with this email already exists. Sign in instead.';
+  var cloudBackend = {
+    cloud: true,
+    init: function () {
+      return sb.auth.getSession().then(function (r) { return toUser(r && r.data && r.data.session && r.data.session.user); });
+    },
+    signUp: function (name, email, pw) {
+      return sb.auth.signUp({ email: email, password: pw, options: { data: { name: name } } }).then(function (r) {
+        if (r.error) throw new Error(/registered|exists/i.test(r.error.message) ? EXISTS : r.error.message);
+        var u = r.data && r.data.user;
+        if (u && u.identities && u.identities.length === 0) throw new Error(EXISTS);
+        if (!r.data.session) return { pending: true };
+        return toUser(u);
+      });
+    },
+    signIn: function (email, pw) {
+      return sb.auth.signInWithPassword({ email: email, password: pw }).then(function (r) {
+        if (r.error) throw new Error(/confirm/i.test(r.error.message) ? 'Confirm your email first. Check your inbox for the link.' : 'Email or password is incorrect.');
+        return toUser(r.data.user);
+      });
+    },
+    signOut: function () { return sb.auth.signOut(); },
+    list: function () {
+      return sb.from('plans').select('id,label,snap,created_at').order('created_at', { ascending: false }).limit(20).then(function (r) {
+        if (r.error) throw new Error(r.error.message);
+        return (r.data || []).map(function (p) {
+          return { id: p.id, label: p.label, snap: p.snap, date: new Date(p.created_at).toLocaleDateString(undefined, DATE_OPTS) };
+        });
+      });
+    },
+    add: function (plan) {
+      return sb.from('plans').insert({ label: plan.label, snap: plan.snap }).then(function (r) { if (r.error) throw new Error(r.error.message); });
+    },
+    remove: function (id) {
+      return sb.from('plans').delete().eq('id', id).then(function (r) { if (r.error) throw new Error(r.error.message); });
+    }
+  };
+  var backend = sb ? cloudBackend : localBackend;
+  $('authNote').textContent = sb
+    ? 'One account per email. Your saved plans follow you to every device you sign in on.'
+    : 'Accounts live only in this browser for now. Your password is scrambled on your device and never sent anywhere.';
 
   function renderAcct() {
-    var u = currentUser();
-    $('acct').innerHTML = u
-      ? '<span class="hi">Hi, ' + esc(u.name) + '</span><button class="btn ghost" type="button" id="signOut">Sign out</button>'
+    $('acct').innerHTML = me
+      ? '<span class="hi">Hi, ' + esc(me.name) + '</span><button class="btn ghost" type="button" id="signOut">Sign out</button>'
       : '<button class="btn ghost" type="button" data-auth="in">Sign in</button><button class="btn" type="button" data-auth="up">Sign up</button>';
   }
   function renderPlans() {
-    var u = currentUser();
-    $('plans').hidden = !u;
-    if (!u) return;
-    var list = u.plans || [];
-    $('planList').innerHTML = list.length ? list.map(function (p) {
+    $('plans').hidden = !me;
+    if (!me) return;
+    $('planList').innerHTML = plansList.length ? plansList.map(function (p) {
       return '<div class="prow"><div><p>' + esc(p.label) + '</p><p class="sub">Saved ' + esc(p.date) + '</p></div>' +
         '<div class="pact"><button class="btn ghost" type="button" data-load="' + esc(p.id) + '">Load</button>' +
         '<button class="icon" type="button" data-delplan="' + esc(p.id) + '" aria-label="Delete ' + esc(p.label) + '">×</button></div></div>';
     }).join('') : '<p class="sub">Nothing saved yet. Use Save this plan under Your plan.</p>';
+  }
+  function refreshPlans() {
+    if (!me) { plansList = []; renderPlans(); return Promise.resolve(); }
+    return backend.list().then(function (l) { plansList = l; renderPlans(); }).catch(function (e) {
+      $('planList').innerHTML = '<p class="sub">Could not load your plans. ' + esc(e.message) + '</p>';
+    });
   }
 
   var dlg = $('authDlg');
@@ -814,15 +921,18 @@ select option { background: var(--bg); color: var(--fg); }
     $('aSubmit').textContent = up ? 'Sign up' : 'Sign in';
     $('aErr').textContent = '';
   }
+  function setBusy(b) {
+    busy = b; $('aSubmit').disabled = b;
+    $('aSubmit').textContent = b ? 'One moment' : (authMode === 'up' ? 'Sign up' : 'Sign in');
+  }
   function openAuth(m) {
     setMode(m); $('aPass').value = '';
     if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
     setTimeout(function () { (m === 'up' ? $('aName') : $('aEmail')).focus(); }, 30);
   }
   function closeAuth() { if (dlg.close) dlg.close(); else dlg.removeAttribute('open'); }
-  function finishAuth(email) {
-    me = email; lsSet(SESSION_KEY, email);
-    $('aPass').value = ''; closeAuth(); renderAcct(); renderPlans(); $('saveMsg').textContent = '';
+  function finishAuth(u) {
+    me = u; $('aPass').value = ''; closeAuth(); renderAcct(); $('saveMsg').textContent = ''; refreshPlans();
   }
 
   $('tabIn').addEventListener('click', function () { setMode('in'); });
@@ -830,75 +940,55 @@ select option { background: var(--bg); color: var(--fg); }
   $('aCancel').addEventListener('click', closeAuth);
   $('authForm').addEventListener('submit', function (e) {
     e.preventDefault();
+    if (busy) return;
     var email = $('aEmail').value.trim().toLowerCase(), pw = $('aPass').value, name = $('aName').value.trim();
     var err = function (t) { $('aErr').textContent = t; };
-    if (!canCrypto) return err('This browser cannot protect passwords here. Use a current browser over https.');
-    if (!lsSet('upward.probe', '1')) return err('This browser is blocking storage, so accounts cannot be saved here.');
-    lsDel('upward.probe');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return err('Enter a valid email address.');
-    var users = loadUsers();
     if (authMode === 'up') {
       if (!name) return err('Enter your name.');
       if (pw.length < 8) return err('Use at least 8 characters for your password.');
-      if (users[email]) return err('An account with this email already exists. Sign in instead.');
-      var salt = crypto.getRandomValues(new Uint8Array(16));
-      hashPw(pw, salt).then(function (h) {
-        users[email] = { name: name, salt: b64(salt), hash: h, plans: [] };
-        if (!saveUsers(users)) return err('This browser blocked saving your account.');
-        finishAuth(email);
-      }).catch(function () { err('Something went wrong. Try again.'); });
-    } else {
-      var u = users[email];
-      if (!u) return err('Email or password is incorrect.');
-      hashPw(pw, unb64(u.salt)).then(function (h) {
-        if (!sameStr(h, u.hash)) return err('Email or password is incorrect.');
-        finishAuth(email);
-      }).catch(function () { err('Something went wrong. Try again.'); });
-    }
+    } else if (!pw) return err('Enter your password.');
+    setBusy(true);
+    var req = authMode === 'up' ? backend.signUp(name, email, pw) : backend.signIn(email, pw);
+    req.then(function (u) {
+      setBusy(false);
+      if (u && u.pending) { setMode('in'); err('Account created. Check your email for a confirmation link, then sign in.'); return; }
+      finishAuth(u);
+    }).catch(function (x) { setBusy(false); err(x && x.message ? x.message : 'Something went wrong. Try again.'); });
   });
 
   $('acct').addEventListener('click', function (e) {
     var a = e.target.closest('[data-auth]');
     if (a) { openAuth(a.getAttribute('data-auth')); return; }
     if (e.target.closest('#signOut')) {
-      lsDel(SESSION_KEY); me = null; renderAcct(); renderPlans(); $('saveMsg').textContent = '';
+      backend.signOut().catch(function () {}).then(function () {
+        me = null; plansList = []; renderAcct(); renderPlans(); $('saveMsg').textContent = '';
+      });
     }
   });
 
   $('savePlan').addEventListener('click', function () {
-    var u = currentUser();
-    if (!u) { $('saveMsg').textContent = 'Sign in or sign up to save plans.'; openAuth('in'); return; }
-    var users = loadUsers();
+    if (!me) { $('saveMsg').textContent = 'Sign in or sign up to save plans.'; openAuth('in'); return; }
     var snap = {
       currency: state.currency, goal: state.goal, years: state.years, inflOn: state.inflOn, infl: state.infl,
       contrib: state.contrib, stepUp: state.stepUp, lump: state.lump, newRate: state.newRate,
       holdings: state.holdings.map(function (h) { return { name: h.name, value: h.value, rate: h.rate }; })
     };
-    var plan = {
-      id: String(Date.now()),
-      date: new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }),
-      label: (state.goal > 0 ? fmt(state.goal) : 'No goal set') + ' in ' + yearsLabel(Math.max(1, state.years || 1)),
-      snap: snap
-    };
-    users[me].plans = [plan].concat(users[me].plans || []).slice(0, 20);
-    if (!saveUsers(users)) { $('saveMsg').textContent = 'This browser blocked saving.'; return; }
-    $('saveMsg').textContent = 'Saved. Find it under Your saved plans.';
-    renderPlans();
+    var plan = { label: (state.goal > 0 ? fmt(state.goal) : 'No goal set') + ' in ' + yearsLabel(Math.max(1, state.years || 1)), snap: snap };
+    $('saveMsg').textContent = 'Saving';
+    backend.add(plan).then(refreshPlans).then(function () {
+      $('saveMsg').textContent = 'Saved. Find it under Your saved plans.';
+    }).catch(function (x) { $('saveMsg').textContent = 'Could not save. ' + x.message; });
   });
 
   $('planList').addEventListener('click', function (e) {
-    var u = currentUser(); if (!u) return;
-    var users = loadUsers();
+    if (!me) return;
     var del = e.target.closest('[data-delplan]');
-    if (del) {
-      var did = del.getAttribute('data-delplan');
-      users[me].plans = (users[me].plans || []).filter(function (p) { return p.id !== did; });
-      saveUsers(users); renderPlans(); return;
-    }
+    if (del) { backend.remove(del.getAttribute('data-delplan')).then(refreshPlans).catch(function () {}); return; }
     var ld = e.target.closest('[data-load]');
     if (!ld) return;
     var id = ld.getAttribute('data-load');
-    var p = (u.plans || []).filter(function (x) { return x.id === id; })[0];
+    var p = plansList.filter(function (x) { return String(x.id) === id; })[0];
     if (!p) return;
     var sn = p.snap;
     state.currency = sn.currency; state.goal = sn.goal; state.years = sn.years; state.inflOn = sn.inflOn; state.infl = sn.infl;
@@ -909,12 +999,11 @@ select option { background: var(--bg); color: var(--fg); }
     $('result').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' });
   });
 
-  var savedSession = lsGet(SESSION_KEY);
-  if (savedSession && loadUsers()[savedSession]) me = savedSession;
-
+  /*INIT*/
   setSyms(); renderHoldings(); syncAll(); update();
   renderAcct(); renderPlans();
   typeAll(document.querySelector('.wrap'), 'h2');
+  backend.init().then(function (u) { me = u; renderAcct(); return refreshPlans(); }).catch(function () {});
 })();
 </script>
 
