@@ -207,6 +207,7 @@ select option { background: var(--bg); color: var(--fg); }
         <option value="USD">$ Dollar</option>
         <option value="EUR">€ Euro</option>
         <option value="GBP">£ Pound</option>
+        <option value="JPY">¥ Yen</option>
       </select>
     </label>
     </div>
@@ -358,7 +359,8 @@ select option { background: var(--bg); color: var(--fg); }
     INR: { loc: 'en-IN', sym: '₹' },
     USD: { loc: 'en-US', sym: '$' },
     EUR: { loc: 'en-IE', sym: '€' },
-    GBP: { loc: 'en-GB', sym: '£' }
+    GBP: { loc: 'en-GB', sym: '£' },
+    JPY: { loc: 'en-US', sym: '¥' }
   };
   var tz = '';
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
